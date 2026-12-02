@@ -1,8 +1,9 @@
-import { spawn, execSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR } from "./constants";
-import { detectPlatform, type Platform } from "./platform";
+import { commandExists, detectPlatform, type Platform } from "./platform";
+import { convertPathToWindows, escapePowerShellLiteral } from "./winpath";
 
 export const DEFAULT_ICON_PATH = join(DATA_DIR, "peon-icon.png");
 
@@ -14,12 +15,7 @@ export interface NotifyCommand {
 }
 
 function defaultCommandExists(cmd: string): boolean {
-  try {
-    execSync(`command -v ${cmd}`, { stdio: "pipe" });
-    return true;
-  } catch {
-    return false;
-  }
+  return commandExists(cmd);
 }
 
 export function escapeNotificationText(text: string): string {
@@ -58,6 +54,8 @@ export function buildNotifyCommand(
 ): NotifyCommand | null {
   const safeTitle = escapeNotificationText(title);
   const safeBody = escapeNotificationText(body);
+  const psTitle = escapePowerShellLiteral(safeTitle);
+  const psBody = escapePowerShellLiteral(safeBody);
 
   switch (notifier) {
     case "osascript": {
@@ -73,15 +71,15 @@ export function buildNotifyCommand(
     case "powershell": {
       let iconXml = "";
       if (iconPath) {
-        const winPath = iconPath.replace(/\//g, "\\");
+        const winPath = escapePowerShellLiteral(convertPathToWindows(iconPath));
         iconXml = `\n$binding = $template.GetElementsByTagName('binding')[0]\n$img = $template.CreateElement('image')\n$img.SetAttribute('placement','appLogoOverride')\n$img.SetAttribute('src','${winPath}')\n$binding.AppendChild($img) > $null`;
       }
       const ps = `
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
 $template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
 $text = $template.GetElementsByTagName('text')
-$text.Item(0).AppendChild($template.CreateTextNode('${safeTitle}')) > $null
-$text.Item(1).AppendChild($template.CreateTextNode('${safeBody}')) > $null${iconXml}
+$text.Item(0).AppendChild($template.CreateTextNode('${psTitle}')) > $null
+$text.Item(1).AppendChild($template.CreateTextNode('${psBody}')) > $null${iconXml}
 $toast = [Windows.UI.Notifications.ToastNotification]::new($template)
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('peon-ping').Show($toast)
 `.trim();
@@ -115,6 +113,9 @@ export function sendDesktopNotification(
   try {
     const child = spawn(cmd.bin, cmd.args, { stdio: "ignore", detached: true });
     child.unref();
+    // Missing binaries surface as an async 'error' event, not a throw.
+    // Unhandled, it becomes an uncaughtException and kills pi.
+    child.on("error", () => {});
     return true;
   } catch {
     return false;

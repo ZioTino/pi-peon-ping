@@ -20,6 +20,16 @@ and this project attempts to adhere to [Semantic Versioning](https://semver.org/
 
 ## [Unreleased]
 
+### Added
+
+- WSL playback now uses the WSLg PulseAudio server via a Linux player (`pw-play`, `paplay`, `ffplay`, `mpv`, or `play`), so no Windows process is spawned for audio
+
+### Fixed
+
+- **WSL: no sound and `spawn powershell.exe ENOENT` crash** — a missing `powershell.exe` (for example with `appendWindowsPath=false` in `/etc/wsl.conf`) crashed pi with an uncaught exception, and even when PowerShell was available the audio path was handed over as `file:///\home\...`, which `MediaPlayer` silently failed to load. Sound paths and notification icons are now translated with `wslpath -w` into `\\wsl.localhost\<distro>\...` or `C:\...` form, and `powershell.exe` is only a fallback
+- Missing players and notifiers no longer crash pi: spawn failures are handled as `error` events instead of becoming uncaught exceptions
+- Executable lookup no longer shells out (`command -v ${cmd}`), so a command name from config can no longer be interpreted by a shell
+
 ## [0.3.0]
 
 ### Added

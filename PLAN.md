@@ -15,7 +15,7 @@ Comparison of the current pi-peon-ping extension against the upstream peon-ping 
 | **Per-category toggles** | All 7 CESP categories toggleable |
 | **Pause/resume** | Via TUI settings panel |
 | **Relay support** | Auto-detect SSH/devcontainer/Codespaces, relay health checks |
-| **Cross-platform audio** | macOS (`afplay`), Linux (`pw-play`/`paplay`/etc.), WSL (PowerShell) |
+| **Cross-platform audio** | macOS (`afplay`), Linux (`pw-play`/`paplay`/etc.), WSL (WSLg PulseAudio, PowerShell `MediaPlayer` fallback) |
 | **No-repeat logic** | Avoids playing same sound twice in a row per category |
 
 ## Not Yet Supported

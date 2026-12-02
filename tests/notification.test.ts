@@ -105,6 +105,24 @@ describe("notification", () => {
       const scriptArg = cmd!.args.find((a: string) => a.includes("icon.png"));
       expect(scriptArg).toBeDefined();
     });
+
+    it("translates the icon path to a Windows path in the toast XML", async () => {
+      const { buildNotifyCommand } = await import("../src/notification");
+      const cmd = buildNotifyCommand("powershell", "Title", "Body", "/mnt/c/tmp/icon.png");
+      expect(cmd).not.toBeNull();
+      const script = cmd!.args.join("\n");
+      expect(script).toContain("src','C:\\tmp\\icon.png'");
+      expect(script).not.toContain("'/mnt/c/tmp/icon.png'");
+    });
+
+    it("escapes single quotes in the powershell toast text", async () => {
+      const { buildNotifyCommand } = await import("../src/notification");
+      const cmd = buildNotifyCommand("powershell", "it's done", "don't stop");
+      expect(cmd).not.toBeNull();
+      const script = cmd!.args.join("\n");
+      expect(script).toContain("it''s done");
+      expect(script).toContain("don''t stop");
+    });
   });
 
   describe("escapeNotificationText", () => {

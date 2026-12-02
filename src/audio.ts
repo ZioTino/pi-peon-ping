@@ -1,11 +1,17 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
-import { detectLinuxPlayer, detectPlatform, type Platform } from "./platform";
+import {
+  detectLinuxPlayer,
+  detectPlatform,
+  detectWslPlayer,
+  type Platform,
+} from "./platform";
 import { saveState } from "./config";
 import { resolveIcon, sendDesktopNotification } from "./notification";
 import { getPacksDir, pickSound } from "./packs";
 import { getRelayUrl, relayPlayCategory, relayNotify } from "./relay";
 import type { PeonConfig, PeonState } from "./types";
+import { convertPathToWindows, escapePowerShellLiteral, toFileUri } from "./winpath";
 
 const PLATFORM: Platform = detectPlatform();
 
@@ -20,90 +26,102 @@ export function killPreviousSound(): void {
   }
 }
 
-export function playSound(file: string, volume: number): void {
-  killPreviousSound();
+/**
+ * Build the PowerShell `MediaPlayer` script. `file` is a Linux/WSL path; it is
+ * translated to a Windows path first, otherwise `MediaPlayer.Open` cannot load it.
+ */
+export function buildWslPlaybackScript(file: string, volume: number): string {
+  const uri = toFileUri(convertPathToWindows(file));
+  return [
+    "Add-Type -AssemblyName PresentationCore",
+    "$p = New-Object System.Windows.Media.MediaPlayer",
+    `$p.Open([Uri]::new('${escapePowerShellLiteral(uri)}'))`,
+    `$p.Volume = ${volume}`,
+    "Start-Sleep -Milliseconds 200",
+    "$p.Play()",
+    "Start-Sleep -Seconds 3",
+    "$p.Close()",
+  ].join("\n");
+}
 
-  let child;
+function spawnPlayer(cmd: string, args: string[], detached = true): ChildProcess {
+  return spawn(cmd, args, { stdio: "ignore", detached });
+}
 
-  switch (PLATFORM) {
+export interface PlaybackCommand {
+  bin: string;
+  args: string[];
+}
+
+/**
+ * Resolve how to play `file` on `platform`, or null when nothing can.
+ * In WSL, WSLg's PulseAudio server wins; PowerShell is only a fallback.
+ */
+export function resolvePlayback(
+  platform: Platform,
+  file: string,
+  volume: number,
+): PlaybackCommand | null {
+  switch (platform) {
     case "mac":
-      child = spawn("afplay", ["-v", String(volume), file], {
-        stdio: "ignore",
-        detached: true,
-      });
-      break;
+      return { bin: "afplay", args: ["-v", String(volume), file] };
 
     case "wsl": {
-      const cmd = `
-        Add-Type -AssemblyName PresentationCore
-        $p = New-Object System.Windows.Media.MediaPlayer
-        $p.Open([Uri]::new('file:///${file.replace(/\//g, "\\")}'))
-        $p.Volume = ${volume}
-        Start-Sleep -Milliseconds 200
-        $p.Play()
-        Start-Sleep -Seconds 3
-        $p.Close()
-      `;
-      child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], {
-        stdio: "ignore",
-        detached: true,
-      });
-      break;
+      const player = detectWslPlayer();
+      if (player) {
+        const cmd = linuxPlaybackCommand(player, file, volume);
+        if (cmd) return cmd;
+      }
+      return {
+        bin: "powershell.exe",
+        args: ["-NoProfile", "-NonInteractive", "-Command", buildWslPlaybackScript(file, volume)],
+      };
     }
 
     case "linux": {
       const player = detectLinuxPlayer();
-      if (!player) return;
-
-      switch (player) {
-        case "pw-play":
-          child = spawn("pw-play", ["--volume", String(volume), file], {
-            stdio: "ignore", detached: true,
-          });
-          break;
-        case "paplay": {
-          const paVol = Math.max(0, Math.min(65536, Math.round(volume * 65536)));
-          child = spawn("paplay", [`--volume=${paVol}`, file], {
-            stdio: "ignore", detached: true,
-          });
-          break;
-        }
-        case "ffplay": {
-          const ffVol = Math.max(0, Math.min(100, Math.round(volume * 100)));
-          child = spawn("ffplay", ["-nodisp", "-autoexit", "-volume", String(ffVol), file], {
-            stdio: "ignore", detached: true,
-          });
-          break;
-        }
-        case "mpv": {
-          const mpvVol = Math.max(0, Math.min(100, Math.round(volume * 100)));
-          child = spawn("mpv", ["--no-video", `--volume=${mpvVol}`, file], {
-            stdio: "ignore", detached: true,
-          });
-          break;
-        }
-        case "play":
-          child = spawn("play", ["-v", String(volume), file], {
-            stdio: "ignore", detached: true,
-          });
-          break;
-        case "aplay":
-          child = spawn("aplay", ["-q", file], {
-            stdio: "ignore", detached: true,
-          });
-          break;
-      }
-      break;
+      if (!player) return null;
+      return linuxPlaybackCommand(player, file, volume);
     }
-  }
 
-  if (child) {
-    child.unref();
-    currentSoundPid = child.pid ?? null;
-    child.on("exit", () => {
-      if (currentSoundPid === child.pid) currentSoundPid = null;
-    });
+    default:
+      return null;
   }
+}
+
+function linuxPlaybackCommand(
+  player: string,
+  file: string,
+  volume: number,
+): PlaybackCommand | null {
+  const args: Record<string, string[]> = {
+    "pw-play": ["--volume", String(volume), file],
+    paplay: [`--volume=${Math.max(0, Math.min(65536, Math.round(volume * 65536)))}`, file],
+    ffplay: ["-nodisp", "-autoexit", "-volume", String(Math.max(0, Math.min(100, Math.round(volume * 100)))), file],
+    mpv: ["--no-video", `--volume=${Math.max(0, Math.min(100, Math.round(volume * 100)))}`, file],
+    play: ["-v", String(volume), file],
+    aplay: ["-q", file],
+  };
+  const a = args[player];
+  return a ? { bin: player, args: a } : null;
+}
+
+export function playSound(file: string, volume: number): void {
+  killPreviousSound();
+
+  const cmd = resolvePlayback(PLATFORM, file, volume);
+  if (!cmd) return;
+
+  const child = spawnPlayer(cmd.bin, cmd.args);
+  child.unref();
+  currentSoundPid = child.pid ?? null;
+  child.on("error", () => {
+    // A missing player must never take pi down with an uncaughtException.
+    if (currentSoundPid === child.pid) currentSoundPid = null;
+  });
+  child.on("exit", () => {
+    if (currentSoundPid === child.pid) currentSoundPid = null;
+  });
 }
 
 export type UiNotify = (message: string, type?: "info" | "warning" | "error") => void;

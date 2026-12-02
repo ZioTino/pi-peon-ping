@@ -77,8 +77,18 @@ Open the settings panel:
 | Platform | Player |
 |----------|--------|
 | macOS | `afplay` (built-in) |
-| Linux | `pw-play`, `paplay`, `ffplay`, `mpv`, `play`, or `aplay` (first found) |
-| WSL | PowerShell `MediaPlayer` |
+| Linux | `pw-play`, `paplay`, `ffplay`, `mpv`, or `play` (first found), falling back to ALSA `aplay` |
+| WSL | WSLg PulseAudio via `pw-play`/`paplay`/`ffplay`/`mpv`/`play`, falling back to PowerShell `MediaPlayer` |
+
+### WSL
+
+WSLg forwards Windows audio into the distribution through a PulseAudio server, so a Linux player is preferred and no `powershell.exe` is spawned. PowerShell is only used when no sound server is reachable (for example WSL 1, or a Windows build without WSLg). In that case the sound path is translated with `wslpath -w`, so `MediaPlayer` receives a real `\\wsl.localhost\<distro>\...` path.
+
+Desktop notifications on WSL always use PowerShell toasts. If `powershell.exe` is not on `PATH` (for example with `appendWindowsPath=false` in `/etc/wsl.conf`), add it explicitly:
+
+```bash
+export PATH="$PATH:/mnt/c/Windows/System32/WindowsPowerShell/v1.0"
+```
 
 ## Remote development
 
